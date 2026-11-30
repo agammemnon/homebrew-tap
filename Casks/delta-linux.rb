@@ -2,14 +2,11 @@ cask "delta-linux" do
   arch arm: "aarch64", intel: "x86_64"
   os linux: "linux"
 
-  version "0.28.4"
-  sha256 arm64_linux:  "d5b7db028a6c7768d56acdf4c56d0655823b4b1cd4dcc2cafe34b8ee2cb9303d",
-         x86_64_linux: "9f8a1043b517ceae505eb12770755f7a0423bbe97b56baee3c29013017bbca03"
+  version "0.29.1"
+  sha256 arm64_linux:  "2a8890d34522d965891b3fc50cb7d3bcb40798d6cbcaf519b6f7d46cd03b6c89",
+         x86_64_linux: "719ee9bff97f9e732cc87960d4c8e36c471355768297cc5fdeec62953722ddc8"
 
-  # delta.dev only serves short-lived signed URLs from a private bucket, so this
-  # downloads the same binary from Zed's public delta-nix release mirror instead.
-  # The mirror is byte-for-byte identical to the delta.dev artifact for each tag.
-  url "https://github.com/zed-industries/delta-nix/releases/download/v#{version}/delta-linux-#{arch}.tar.gz"
+  url "https://releases.delta.dev/releases/stable/#{version}/delta-linux-#{arch}.tar.gz"
   name "Delta"
   desc "Multiplayer environment for coding with agents"
   homepage "https://delta.dev/"

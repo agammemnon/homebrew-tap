@@ -66,6 +66,18 @@ Casks provide pre-built GUI applications with desktop integration.
   brew install --cask agammemnon/tap/godot-linux
   ```
 
+#### AI Assistants
+
+- **chatgpt-linux** - OpenAI's official ChatGPT desktop app
+  ```bash
+  brew install --cask agammemnon/tap/chatgpt-linux
+  ```
+
+- **claude-desktop-linux** - Anthropic's official Claude AI desktop app
+  ```bash
+  brew install --cask agammemnon/tap/claude-desktop-linux
+  ```
+
 #### macOS Apps
 
 - **peekcal** - Menu bar view of a shared Google Calendar work week (Apple silicon)

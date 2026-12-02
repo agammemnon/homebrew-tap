@@ -3,9 +3,9 @@ cask "chatgpt-linux" do
   deb_arch = on_arch_conditional arm: "arm64", intel: "amd64"
   os linux: "linux"
 
-  version "26.1120.50957"
-  sha256 arm64_linux:  "6443b65157cf3973c6c803200cf81768363b1220f56f9ae11f2a2cb276869d8b",
-         x86_64_linux: "c31a2ff672abfea49f0b0e090cd73f62938f4d76c9fc16e9ea6639dffb7e5c63"
+  version "26.1123.92249"
+  sha256 arm64_linux:  "42416ed53869716b49971fe674d58fab041fb7522780ba68fb5e66aaab2c3cc4",
+         x86_64_linux: "c9257d2bd7ab1efd62e6dd8f2a41eaeb3945c7d5758a4e8170d8384b73a52315"
 
   # OpenAI publishes no tarball or AppImage, only distro packages. Its Arch
   # package is a plain zstd tarball holding the same files as the RPM and deb,

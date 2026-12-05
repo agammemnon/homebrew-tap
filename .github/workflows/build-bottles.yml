@@ -154,7 +154,7 @@ jobs:
           BRANCH="${{ needs.determine-config.outputs.branch }}"
           echo "Waiting for branch $BRANCH to be available..."
           for i in {1..30}; do
-            if git ls-remote --heads origin "$BRANCH" | grep -q "$BRANCH"; then
+            if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null; then
               echo "Branch $BRANCH is now available"
               exit 0
             fi
@@ -181,7 +181,7 @@ jobs:
           mkdir -p /tmp/homebrew-tap
 
           # Copy tap files to the temporary directory
-          cp -r . /tmp/homebrew-tap/
+          cp -R . /tmp/homebrew-tap/
 
           # Run Homebrew operations in the container with proper volume mounts
           docker run --rm \
@@ -194,7 +194,7 @@ jobs:
 
               # Copy the tap to Homebrew's directory
               mkdir -p /home/linuxbrew/.linuxbrew/Homebrew/Library/Taps/agammemnon
-              cp -r /tmp/homebrew-tap /home/linuxbrew/.linuxbrew/Homebrew/Library/Taps/agammemnon/homebrew-tap
+              cp -R /tmp/homebrew-tap /home/linuxbrew/.linuxbrew/Homebrew/Library/Taps/agammemnon/homebrew-tap
 
               # Install and bottle
               brew install --build-bottle \"agammemnon/tap/${FORMULA}\"

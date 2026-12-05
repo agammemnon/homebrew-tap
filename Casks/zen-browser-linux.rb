@@ -1,8 +1,8 @@
 cask "zen-browser-linux" do
   os linux: "linux"
 
-  version "1.25"
-  sha256 "22190b923a53ef564d2372eb03855f327c73612b827dfa9f0a2f958611efaefd"
+  version "1.25.1"
+  sha256 "366cc544f6b4b041815e7f4752edc2b491e6a8b0a943d2bcb04fe7cd945aff29"
 
   url "https://github.com/zen-browser/desktop/releases/download/#{version}b/zen.linux-x86_64.tar.xz"
   name "Zen Browser"

@@ -1,8 +1,8 @@
 cask "zed-linux@preview" do
   os linux: "linux"
 
-  version "1.32.0-pre"
-  sha256 "644a36d67dd3b2bec50c5c7e5fb567c357b1a81f91ec5afa699c7ff524320464"
+  version "1.33.0-pre"
+  sha256 "b96664d98b22e28920d86d00617a9898351c53a6e2a73c97c33d3fdc24f6c087"
 
   url "https://github.com/zed-industries/zed/releases/download/v#{version}/zed-linux-x86_64.tar.gz"
   name "Zed Preview"

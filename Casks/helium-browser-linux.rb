@@ -1,8 +1,8 @@
 cask "helium-browser-linux" do
   os linux: "linux"
 
-  version "0.22.7.1"
-  sha256 "793ccefe1c1890230adcd8da7f7b2dc993ebb3ad60cd175921cdc5778207dccd"
+  version "0.23.1.1"
+  sha256 "2c20396cfabe9d554503f6c754b7d646e015d9f260780b09565efd876c6c579d"
 
   url "https://github.com/imputnet/helium-linux/releases/download/#{version}/helium-#{version}-x86_64_linux.tar.xz"
   name "Helium Browser"

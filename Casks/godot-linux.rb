@@ -2,9 +2,9 @@ cask "godot-linux" do
   arch arm: "arm64", intel: "x86_64"
   os linux: "linux"
 
-  version "4.7.2"
-  sha256 arm64_linux:  "5dd0d86405cf7e8adf79fb6377b38ba682a2846cb378ffe5364f38c01ad29b9d",
-         x86_64_linux: "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4"
+  version "4.8"
+  sha256 arm64_linux:  "0d9b5588338eec74d190e0b48f2c5667a67dbfc6571be2ef1372a1363fdda8eb",
+         x86_64_linux: "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893"
 
   url "https://github.com/godotengine/godot/releases/download/#{version}-stable/Godot_v#{version}-stable_linux.#{arch}.zip"
   name "Godot Engine"

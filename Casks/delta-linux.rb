@@ -2,9 +2,9 @@ cask "delta-linux" do
   arch arm: "aarch64", intel: "x86_64"
   os linux: "linux"
 
-  version "0.32.3"
-  sha256 arm64_linux:  "c27c5b45bbbc53a99a9627bfe2e20a56e18c8300a0b58045af2cf5a854984ea6",
-         x86_64_linux: "e99958a8219a83697d36a339201179bdaa0c5743a3f5f50942f4d66049958647"
+  version "0.33.0"
+  sha256 arm64_linux:  "e06c6ff51ac417d05152b2ebfb440a2c172fca9d506151fb89753c473ea8f3a2",
+         x86_64_linux: "95900342110e51dc366a80f603386d7a9b0dca3d4bcf5d61f00df5b24f4933f0"
 
   url "https://releases.delta.dev/releases/stable/#{version}/delta-linux-#{arch}.tar.gz"
   name "Delta"

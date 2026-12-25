@@ -2,9 +2,9 @@ cask "claude-desktop-linux" do
   arch arm: "arm64", intel: "amd64"
   os linux: "linux"
 
-  version "19.56994.1"
-  sha256 arm64_linux:  "1d48503d285e4327775e5caf5b402f8f0fa7137ecf260ba12174ad8628b86427",
-         x86_64_linux: "6e21df9869669ed53585bf2c6d16e8b8d8f07a5eb26d259f2bd3b2490fe887b0"
+  version "20.3155.1"
+  sha256 arm64_linux:  "720978eb8ae541f20a95afa235dabae9e5bda75112775bf9db9ff207949ca948",
+         x86_64_linux: "b4182c37a38a98a48b48e0d578f4a5af97ec6994f9dc590a3487ee0ec4276a82"
 
   # Anthropic publishes Claude Desktop for Linux only as a deb in its apt
   # repository: there is no tarball, AppImage or RPM to use instead.

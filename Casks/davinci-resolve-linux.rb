@@ -25,6 +25,7 @@ cask "davinci-resolve-linux" do
 
   depends_on arch: :x86_64
   depends_on formula: "agammemnon/tap/libxcrypt-compat"
+  depends_on formula: "agammemnon/tap/resolve-ffmpeg"
   depends_on formula: "ffmpeg"
   depends_on formula: "libfuse"
   depends_on formula: "libx11"
@@ -96,6 +97,8 @@ cask "davinci-resolve-linux" do
     Blackmagic Design's license is in #{staged_path}/resolve/docs/License.html.
     Resolve uses your host GPU drivers and X11 or XWayland.
     Live H.264/HEVC MP4 import uses FFmpeg, /dev/fuse, user namespaces and bubblewrap.
+    NVDEC and NVENC run automatically on compatible NVIDIA hardware with CPU fallback.
+    Run DAKOTA_RESOLVE_CPU=1 davinci-resolve to use software codecs for this session.
     The launcher requests GNOME window controls and overrides borderless editor mode.
     Deliver includes MP4 - H.264 + AAC and MP4 - H.265 + AAC in the default local library.
     Leave the preset selected. FFmpeg needs temporary disk space for a full APV render.

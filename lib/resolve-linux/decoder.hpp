@@ -4,6 +4,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
+#include <libavutil/hwcontext.h>
 }
 #include <atomic>
 #include <chrono>
@@ -32,6 +33,7 @@ static void check(int err, const char *op) {
 struct Source {
   static inline std::atomic<uint64_t> serial{0};
   const uint64_t id = ++serial;
+  std::atomic<bool> cpuOnly{false};
   int fd = -1;
   struct stat st{};
   explicit Source(const char *path, bool canonical = false) {
@@ -73,6 +75,7 @@ struct Input {
 };
 struct Description : Movie {
   int video = -1, audio = -1;
+  AVCodecID codec = AV_CODEC_ID_NONE;
   int fmt = 0;
   std::vector<int64_t> keys;
   explicit Description(int fd) {
@@ -95,6 +98,7 @@ struct Description : Movie {
     auto *s = c->streams[video];
     auto *p = s->codecpar;
     require(p->codec_id == AV_CODEC_ID_H264 || p->codec_id == AV_CODEC_ID_HEVC, "other codec");
+    codec = p->codec_id;
     require(s->start_time == 0 && s->nb_frames > 0 && s->duration > 0,
             "unknown frame count or track offset");
     auto fps = s->avg_frame_rate;
@@ -171,15 +175,58 @@ struct Description : Movie {
     build();
   }
 };
+// One CUDA context per reader, created lazily. Software-only machines never
+// need a CUDA toolkit or a linked NVIDIA library. Keep hardware surfaces out
+// of the shared frame cache and limit concurrent decoder allocations.
+struct NvDevice {
+  AVBufferRef *device = nullptr;
+  NvDevice() {
+    if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 0) < 0)
+      device = nullptr;
+  }
+  ~NvDevice() { av_buffer_unref(&device); }
+};
+static AVBufferRef *nvDevice(const Description &m) {
+  if (m.fmt != AV_PIX_FMT_YUV420P &&
+      !(m.codec == AV_CODEC_ID_HEVC && m.fmt == AV_PIX_FMT_YUV420P10LE))
+    return nullptr;
+  static const bool disabled = [] {
+    const char *flag = getenv("DAKOTA_RESOLVE_CPU");
+    return (flag && !strcmp(flag, "1")) || access("/dev/nvidiactl", R_OK | W_OK) != 0;
+  }();
+  if (disabled)
+    return nullptr;
+  static NvDevice nv;
+  return nv.device;
+}
+struct NvLease {
+  static inline std::atomic<unsigned> used{0};
+  unsigned units = 0;
+  bool acquire(unsigned width, unsigned height, bool ten) {
+    // Reserve units of two megapixels. A 4K Main10 stream costs eight.
+    unsigned cost = ((width * height + 2097151) >> 21) * (ten ? 2 : 1);
+    unsigned count = used.load();
+    do {
+      if (count + cost > 12)
+        return false;
+    } while (!used.compare_exchange_weak(count, count + cost));
+    units = cost;
+    return true;
+  }
+  ~NvLease() { used.fetch_sub(units); }
+};
 struct Decoder {
   Input input;
+  NvLease lease;
   AVCodecContext *ctx = nullptr;
   AVFrame *frame = nullptr;
+  AVFrame *gpu = nullptr;
   AVPacket *packet = nullptr;
   AVStream *stream = nullptr;
   bool draining = false;
   int64_t pos = -1;
-  explicit Decoder(int fd, int index) : input(fd) {
+  explicit Decoder(int fd, int index, AVBufferRef *device = nullptr, const Description *m = nullptr)
+      : input(fd) {
     auto *c = input.ctx;
     require(index >= 0 && unsigned(index) < c->nb_streams, "invalid stream");
     stream = c->streams[index];
@@ -192,6 +239,18 @@ struct Decoder {
       require(ctx && packet && frame, "allocation");
       check(avcodec_parameters_to_context(ctx, stream->codecpar), "initialize");
       ctx->thread_count = 4;
+      if (device && m && lease.acquire(m->w, m->h, m->fmt == AV_PIX_FMT_YUV420P10LE)) {
+        gpu = av_frame_alloc();
+        ctx->hw_device_ctx = av_buffer_ref(device);
+        require(gpu && ctx->hw_device_ctx, "NVDEC allocation");
+        ctx->thread_count = 1;
+        ctx->get_format = [](AVCodecContext *, const AVPixelFormat *formats) {
+          for (; *formats != AV_PIX_FMT_NONE; ++formats)
+            if (*formats == AV_PIX_FMT_CUDA)
+              return *formats;
+          return AV_PIX_FMT_NONE;
+        };
+      }
       ctx->pkt_timebase = stream->time_base;
       check(avcodec_open2(ctx, dec, nullptr), "open decoder");
     } catch (...) {
@@ -200,6 +259,7 @@ struct Decoder {
     }
   }
   void release() {
+    av_frame_free(&gpu);
     avcodec_free_context(&ctx);
     av_packet_free(&packet);
     av_frame_free(&frame);
@@ -214,9 +274,28 @@ struct Decoder {
   }
   bool next() {
     while (true) {
-      int rc = avcodec_receive_frame(ctx, frame);
-      if (rc == 0)
+      int rc = avcodec_receive_frame(ctx, gpu ? gpu : frame);
+      if (rc == 0) {
+        if (gpu) {
+          require(gpu->format == AV_PIX_FMT_CUDA && gpu->hw_frames_ctx &&
+                      !(gpu->flags & AV_FRAME_FLAG_CORRUPT) && !gpu->decode_error_flags,
+                  "invalid NVDEC frame");
+          av_frame_unref(frame);
+          // FFmpeg 9 can allocate CUDA-pinned transfer buffers by default.
+          // The LRU outlives decoder sessions, so supply ordinary host RAM.
+          auto *hw = reinterpret_cast<AVHWFramesContext *>(gpu->hw_frames_ctx->data);
+          frame->format = hw->sw_format;
+          frame->width = hw->width;
+          frame->height = hw->height;
+          check(av_frame_get_buffer(frame, 32), "allocate NVDEC host buffer");
+          check(av_hwframe_transfer_data(frame, gpu, 0), "download NVDEC frame");
+          frame->width = gpu->width;
+          frame->height = gpu->height;
+          frame->best_effort_timestamp = gpu->best_effort_timestamp;
+          av_frame_unref(gpu);
+        }
         return true;
+      }
       if (rc == AVERROR_EOF)
         return false;
       if (rc != AVERROR(EAGAIN))
@@ -244,25 +323,33 @@ struct Decoder {
     return av_rescale_q(frame->best_effort_timestamp, stream->time_base, unit);
   }
 };
+static bool compatibleFrame(const Description &m, const AVFrame *f) {
+  return unsigned(f->width) == m.w && unsigned(f->height) == m.h &&
+         (f->format == m.fmt || (m.fmt == AV_PIX_FMT_YUV420P && f->format == AV_PIX_FMT_NV12) ||
+          (m.fmt == AV_PIX_FMT_YUV420P10LE && f->format == AV_PIX_FMT_P010LE));
+}
 static void packVideo(const Description &m, const AVFrame *f, Bytes &dest) {
-  require(unsigned(f->width) == m.w && unsigned(f->height) == m.h && f->format == m.fmt,
-          "format changed");
+  require(compatibleFrame(m, f), "format changed");
   // Duplicate each 4:2:0 chroma row into 4:2:2, preserving the original codes.
   // 8-bit samples become 10-bit by exact left shift. All v210 lines are padded.
-  const bool ten = f->format == AV_PIX_FMT_YUV420P10LE || f->format == AV_PIX_FMT_YUV422P10LE;
-  const bool sub = f->format == AV_PIX_FMT_YUV420P10LE || f->format == AV_PIX_FMT_YUV420P;
+  const bool ten = m.fmt == AV_PIX_FMT_YUV420P10LE || m.fmt == AV_PIX_FMT_YUV422P10LE;
+  const bool sub = m.fmt == AV_PIX_FMT_YUV420P10LE || m.fmt == AV_PIX_FMT_YUV420P;
+  const bool interleaved = f->format == AV_PIX_FMT_NV12 || f->format == AV_PIX_FMT_P010LE;
   dest.resize(m.frameSize);
   for (unsigned y = 0; y < m.h; y++) {
     const auto *l = f->data[0] + y * f->linesize[0];
     const auto *u = f->data[1] + (y >> sub) * f->linesize[1];
-    const auto *v = f->data[2] + (y >> sub) * f->linesize[2];
+    const auto *v = interleaved ? u + (ten ? 2 : 1) : f->data[2] + (y >> sub) * f->linesize[2];
     uint32_t *d = reinterpret_cast<uint32_t *>(dest.data() + size_t(y) * (m.frameSize / m.h));
     auto code = [&](const uint8_t *base, unsigned i) {
-      return ten ? uint32_t(reinterpret_cast<const uint16_t *>(base)[i]) : uint32_t(base[i]) << 2;
+      return ten ? uint32_t(reinterpret_cast<const uint16_t *>(base)[i]) >> (interleaved ? 6 : 0)
+                 : uint32_t(base[i]) << 2;
     };
     for (unsigned x = 0; x < m.w; x += 6) {
       auto Y = [&](unsigned k) { return x + k < m.w ? code(l, x + k) : 0; };
-      auto C = [&](const uint8_t *p, unsigned k) { return x + 2 * k < m.w ? code(p, x / 2 + k) : 0; };
+      auto C = [&](const uint8_t *p, unsigned k) {
+        return x + 2 * k < m.w ? code(p, (x / 2 + k) << interleaved) : 0;
+      };
       *d++ = C(u, 0) | (Y(0) << 10) | (C(v, 0) << 20);
       *d++ = Y(1) | (C(u, 1) << 10) | (Y(2) << 20);
       *d++ = C(v, 1) | (Y(3) << 10) | (C(u, 2) << 20);
@@ -327,6 +414,8 @@ struct Session {
     return std::upper_bound(m.keys.begin(), m.keys.end(), n) - m.keys.begin();
   }
   Session &lane(int64_t n) {
+    if (!source.cpuOnly && nvDevice(m))
+      return *this;
     auto index = region(n) % 3;
     if (!index || m.frameSize > (16U << 20))
       return *this;
@@ -340,6 +429,38 @@ struct Session {
   std::list<std::pair<int64_t, Bytes>> recent;
   Bytes pcm, shortAudio;
   Session(Source &s, const Description &desc) : source(s), m(desc) {}
+  const AVFrame *decode(int64_t n, AVBufferRef *device, bool retrySeek = true) {
+    if (!vd)
+      vd = std::make_unique<Decoder>(source.fd, m.video, device, &m);
+    auto &d = *vd;
+    AVRational tb{int(m.fpsD), int(m.fpsN)};
+    const bool seeking = n <= d.pos || (n - d.pos > 32 && (m.keys.empty() || region(n) != region(d.pos)));
+    if (seeking)
+      d.seek(std::max<int64_t>(0, n - std::max(4, d.ctx->has_b_frames + 1)), tb);
+    int tries = 0;
+    while (d.next()) {
+      d.pos = d.number(tb);
+      // A flushed decoder can still return a delayed B-frame from before
+      // the seek. Retry with a clean decoder once, before caching anything.
+      if (d.pos > n && seeking && retrySeek) {
+        vd.reset();
+        return decode(n, device, false);
+      }
+      require(compatibleFrame(m, d.frame), "unexpected decoded format");
+      require(d.pos <= n && ++tries <= 5000, "non-uniform timestamps or excessively long GOP");
+      pool.keep({source.id, d.pos}, d.frame);
+      if (d.pos == n) {
+        if (tracing && !reported) {
+          fprintf(stderr, "Resolve decode %s %s %ux%u\n", avcodec_get_name(m.codec),
+                  d.gpu ? "NVDEC" : "CPU", m.w, m.h);
+          reported = true;
+        }
+        return d.frame;
+      }
+    }
+    throw std::runtime_error("unexpected end of video");
+  }
+  bool reported = false;
   const Bytes &video(int64_t n) {
     for (auto i = recent.begin(); i != recent.end(); ++i)
       if (i->first == n) {
@@ -349,23 +470,20 @@ struct Session {
     auto cached = pool.get({source.id, n});
     const AVFrame *decoded = cached.get();
     if (!decoded) {
-      if (!vd)
-        vd = std::make_unique<Decoder>(source.fd, m.video);
-      auto &d = *vd;
-      AVRational tb{int(m.fpsD), int(m.fpsN)};
-      if (n <= d.pos || (n - d.pos > 32 && (m.keys.empty() || region(n) != region(d.pos))))
-        d.seek(std::max<int64_t>(0, n - std::max(4, d.ctx->has_b_frames + 1)), tb);
-      int tries = 0;
-      while (d.next()) {
-        d.pos = d.number(tb);
-        pool.keep({source.id, d.pos}, d.frame);
-        if (d.pos == n) {
-          decoded = d.frame;
-          break;
-        }
-        require(d.pos < n && ++tries < 5000, "non-uniform timestamps or excessively long GOP");
+      auto *device = source.cpuOnly ? nullptr : nvDevice(m);
+      try {
+        decoded = decode(n, device);
+      } catch (const std::exception &err) {
+        if (!device || (vd && !vd->gpu))
+          throw;
+        // Reopen the same inode and retry this exact frame in software.
+        // Subsequent seeks on the clip must not retry a broken device.
+        fprintf(stderr, "Resolve NVDEC failed (%s), switching clip to CPU\n", err.what());
+        source.cpuOnly = true;
+        vd.reset();
+        reported = false;
+        decoded = decode(n, nullptr);
       }
-      require(decoded, "unexpected end of video");
     }
     size_t limit = std::clamp<size_t>((12ULL << 20) / m.frameSize, 1, 8);
     Bytes v;

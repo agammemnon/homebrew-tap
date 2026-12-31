@@ -116,22 +116,61 @@ def presets(library):
 
 def probe(fd):
     result = sp.run([ROOT / "ffprobe", "-v", "error", "-of", "json", "-show_entries",
-                     "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,channels,sample_rate,duration",
+                     "stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,nb_frames,channels,sample_rate,duration",
                      f"/proc/self/fd/{fd}"], check=True, capture_output=True, pass_fds=(fd,), timeout=45)
     return {s["codec_type"]: s for s in json.loads(result.stdout)["streams"]}
 
 
-def encode(source, out, codec, audio):
-    settings = (["-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p"] if codec == "h264" else
-                ["-c:v", "libx265", "-crf", "19", "-pix_fmt", "yuv420p10le",
-                 "-x265-params", "log-level=error:pools=6", "-tag:v", "hvc1"])
-    sound = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "256k"] if audio else ["-an"]
-    sp.run([ROOT / "ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-xerror", "-y",
-            "-threads", "4", "-i", f"/proc/self/fd/{source}", "-map", "0:v:0", *sound,
-            *settings, "-threads:v", "8", "-preset", "fast", "-fps_mode", "passthrough",
-            "-map_metadata", "-1", "-map_chapters", "-1", "-write_tmcd", "0",
-            "-movflags", "+faststart", "-f", "mp4", f"/proc/self/fd/{out}"],
-           pass_fds=(source, out), check=True)
+def verify(streams, result, codec):
+    vid, aud = streams["video"], streams.get("audio")
+    video, audio = result["video"], result.get("audio")
+    expected = "yuv420p" if codec == "h264" else "yuv420p10le"
+    if (video["codec_name"] != codec or video["pix_fmt"] != expected or
+            any(vid[k] != video[k] for k in ("width", "height", "avg_frame_rate", "nb_frames"))):
+        raise ValueError("Failed video verification")
+    if aud and (not audio or audio["codec_name"] != "aac" or audio["channels"] != aud["channels"]
+                or abs(float(audio["duration"]) - float(aud["duration"])) > 0.05):
+        raise ValueError("Failed audio verification")
+
+
+def encode(source, out, codec, streams):
+    avc = codec == "h264"
+    software = (["libx264", "-crf", "17", "-pix_fmt", "yuv420p"] if avc else
+                ["libx265", "-crf", "19", "-pix_fmt", "yuv420p10le",
+                 "-x265-params", "log-level=error:pools=6"])
+    sound = (["-map", "0:a:0", "-c:a", "aac", "-b:a", "256k"] if "audio" in streams else ["-an"])
+    tag = [] if avc else ["-tag:v", "hvc1"]
+
+    def attempt(exe, settings):
+        # Keep the complete intermediate open across retries. A failed NVENC
+        # pass may already have written an MP4 header or several frames.
+        os.ftruncate(out, 0)
+        # This private FFmpeg links its codecs statically. Use the host ELF
+        # loader for its libc and driver search path. Homebrew's ld.so may
+        # not see libcuda on image-based Linux. Leave stock FFmpeg alone.
+        loader = Path("/lib64/ld-linux-x86-64.so.2")
+        command = [ROOT / exe]
+        if exe == "ffmpeg-nv" and loader.is_file():
+            command = [loader, "--inhibit-rpath", "", *command]
+        sp.run([*command, "-hide_banner", "-v", "error", "-nostdin", "-xerror", "-y",
+                "-threads", "4", "-i", f"/proc/self/fd/{source}", "-map", "0:v:0", *sound,
+                "-c:v", *settings, *tag, "-fps_mode", "passthrough",
+                "-map_metadata", "-1", "-map_chapters", "-1", "-write_tmcd", "0",
+                "-movflags", "+faststart", "-f", "mp4", f"/proc/self/fd/{out}"],
+               pass_fds=(source, out), check=True)
+        verify(streams, probe(out), codec)
+        if os.getenv("DAKOTA_TRACE"):
+            report(f"Verified {settings[0]}")
+        return settings[0]
+
+    if os.getenv("DAKOTA_RESOLVE_CPU") != "1" and os.access("/dev/nvidiactl", os.R_OK | os.W_OK):
+        try:
+            return attempt("ffmpeg-nv", [f"{codec}_nvenc", "-preset", "p5", "-tune", "hq",
+                                         "-rc", "vbr", "-b:v", "0", "-cq", "17" if avc else "19",
+                                         "-pix_fmt", "nv12" if avc else "p010le"])
+        except (OSError, sp.SubprocessError, KeyError, ValueError) as exc:
+            report(f"NVENC unavailable or invalid ({exc}). Retrying {codec} on CPU.")
+    return attempt("ffmpeg", [*software, "-threads:v", "8", "-preset", "fast"])
 
 
 def publish(tmp, dest):
@@ -195,15 +234,7 @@ def finish(fd, movie, dest, entry):
         raise ValueError("Incomplete render or missing audio")
     out, tmp = tempfile.mkstemp(dir=movie.parent, prefix=".resolve-", suffix=".partial")
     try:
-        encode(fd, out, codec, bool(aud))
-        result = probe(out)
-        video, audio = result["video"], result.get("audio")
-        if video["codec_name"] != codec or any(vid[k] != video[k] for k in
-                                                ("width", "height", "avg_frame_rate", "nb_frames")):
-            raise ValueError("Failed video verification")
-        if aud and (not audio or audio["codec_name"] != "aac" or audio["channels"] != aud["channels"]
-                    or abs(float(audio["duration"]) - float(aud["duration"])) > 0.05):
-            raise ValueError("Failed audio verification")
+        encode(fd, out, codec, streams)
         os.fsync(out)
         if not os.path.samestat(os.fstat(out), os.lstat(tmp)):
             raise ValueError("Temporary output was replaced")

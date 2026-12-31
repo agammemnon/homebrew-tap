@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 support = Path(sys.argv[1]).resolve()
@@ -53,15 +54,44 @@ with tempfile.TemporaryDirectory() as directory:
         assert deliver.render_job(job, dest) is None
 
         with src.open("rb") as source, (root / "out.mp4").open("w+b") as output:
-            deliver.encode(source.fileno(), output.fileno(), codec, True)
+            info = deliver.probe(source.fileno())
+            encoder = deliver.encode(source.fileno(), output.fileno(), codec, info)
+            if os.getenv("EXPECT_NVENC"):
+                assert encoder == codec + "_nvenc"
+            if os.getenv("DAKOTA_RESOLVE_CPU") == "1" or os.getenv("EXPECT_CPU"):
+                assert encoder == ("libx264" if codec == "h264" else "libx265")
             streams = deliver.probe(output.fileno())
             assert streams["video"]["codec_name"] == codec
-            assert streams["video"]["nb_frames"] == "24"
+            assert streams["video"]["nb_frames"] == info["video"]["nb_frames"]
             assert streams["audio"]["codec_name"] == "aac"
             assert streams["audio"]["channels"] == 2
         subprocess.run([support / "ffmpeg", "-v", "error", "-nostdin", "-xerror", "-i",
                         output.name, "-f", "null", "-"], check=True)
-        print(f"Verified {codec} + AAC")
+        print(f"Verified {codec} + AAC with {encoder}")
+
+    # Simulate NVENC failing after it has already written part of an MP4.
+    # The next pass must start with an empty output on the same descriptor.
+    run = subprocess.run
+    attempts = []
+
+    def fail_late(args, **kwargs):
+        if "-c:v" in args:
+            name = args[args.index("-c:v") + 1]
+            attempts.append(name)
+            assert os.stat(args[-1]).st_size == 0
+            if name.endswith("_nvenc"):
+                Path(args[-1]).write_bytes(b"incomplete")
+                raise subprocess.CalledProcessError(1, args)
+        return run(args, **kwargs)
+
+    with src.open("rb") as source, (root / "retry.mp4").open("w+b") as retry:
+        with mock.patch.dict(os.environ, DAKOTA_RESOLVE_CPU="0"), \
+                mock.patch.object(os, "access", return_value=True), \
+                mock.patch.object(subprocess, "run", side_effect=fail_late):
+            assert deliver.encode(source.fileno(), retry.fileno(), "h264", info) == "libx264"
+        assert attempts == ["h264_nvenc", "libx264"]
+        deliver.verify(info, deliver.probe(retry.fileno()), "h264")
+    print("Verified software retry after a partial hardware encode")
 
     dest.write_bytes(b"existing")
     assert deliver.publish(output.name, dest) == root / "テスト #2 (2).mp4"

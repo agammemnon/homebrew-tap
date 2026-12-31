@@ -40,7 +40,7 @@ mkdir "${work}/内景 #1"
 avc="${work}/内景 #1/new clip.MP4"
 hevc="${work}/HEVC.mp4"
 other="${work}/other.mp4"
-input=(-v error -nostdin -f lavfi -i testsrc2=size=160x96:rate=24:duration=1)
+input=(-v error -nostdin -f lavfi -i testsrc2=size=320x192:rate=24:duration=1)
 "${ffmpeg}" "${input[@]}" -f lavfi -i anullsrc=r=48000:cl=stereo:d=1 \
   -c:v libx264 -threads 2 -c:a aac "${avc}"
 "${ffmpeg}" "${input[@]}" -pix_fmt yuv420p10le -c:v libx265 \
@@ -48,12 +48,23 @@ input=(-v error -nostdin -f lavfi -i testsrc2=size=160x96:rate=24:duration=1)
 "${ffmpeg}" "${input[@]}" -c:v mpeg4 "${other}"
 sha256sum "${avc}" "${hevc}" "${other}" >"${work}/sources"
 "${launcher}" --check "${avc}" "${hevc}" "${other}" | tee "${work}/result"
-video_count=$(grep -c 'codec_name=v210.*width=160.*height=96.*nb_frames=24' "${work}/result")
+video_count=$(grep -c 'codec_name=v210.*width=320.*height=192.*nb_frames=24' "${work}/result")
 [[ "${video_count}" == 2 ]]
 grep -q 'codec_name=pcm_s24be.*sample_rate=48000.*channels=2' "${work}/result"
 grep -q 'codec_name=mpeg4' "${work}/result"
 sha256sum -c "${work}/sources"
 if [[ "$#" -eq 0 ]]
 then
-  /usr/bin/python3 -I -B "$(dirname "$0")/resolve_deliver.py" "${work}/support" "${avc}"
+  tests=$(dirname "$0")
+  nv="${prefix}/opt/resolve-ffmpeg/libexec"
+  /usr/bin/c++ -O2 -std=c++20 -pthread -Wall -Wextra -I"${src}" -I"${nv}/include" \
+    "${tests}/resolve_decode.cpp" "${nv}"/lib/libav{format,codec,util}.a -lm -ldl -latomic -o "${work}/frames"
+  for movie in "${avc}" "${hevc}"
+  do
+    "${work}/frames" "${movie}" "${EXPECT_DECODER:-auto}"
+    DAKOTA_RESOLVE_CPU=1 "${work}/frames" "${movie}" cpu
+  done
+  /usr/bin/python3 -I -B "${tests}/resolve_deliver.py" "${work}/support" "${avc}"
+  DAKOTA_RESOLVE_CPU=1 EXPECT_NVENC='' /usr/bin/python3 -I -B "${tests}/resolve_deliver.py" "${work}/support" "${avc}"
+  sha256sum -c "${work}/sources"
 fi

@@ -28,10 +28,13 @@ installer, Studio key or GPU driver. Review the vendor license in
 brew tap agammemnon/tap
 brew trust --cask agammemnon/tap/davinci-resolve-linux
 brew trust --formula agammemnon/tap/libxcrypt-compat
+brew trust --formula agammemnon/tap/resolve-ffmpeg
 brew install --cask agammemnon/tap/davinci-resolve-linux
 ```
 
-Skip the two trust commands if your Homebrew version does not use tap trust.
+Skip the trust commands if your Homebrew version does not use tap trust.
+For an existing 21.2.2 installation, update the tap and use
+`brew reinstall --cask agammemnon/tap/davinci-resolve-linux` to refresh the helpers.
 The cask extracts the editor into the Caskroom, builds the MP4 and window
 helpers from this directory, and uses a private `libcrypt.so.1` compatibility
 library. Launch normally and complete Blackmagic's first-run setup. USB
@@ -59,7 +62,7 @@ reader decodes on demand and presents a seekable QuickTime stream as v210
 10-bit 4:2:2 video and optional 24-bit linear PCM. The original file stays
 unchanged. No converted movie, folder scan or background service is needed.
 
-Decoding uses the CPU. The shared frame cache targets 640 MiB in addition
+The shared frame cache targets 640 MiB of system memory in addition
 to decoder buffers, per-clip audio and operating system caches. Resolve may
 create its own render and waveform caches. Long GOPs, multicam and large
 frames can be expensive. **Copy and archive your originals outside Resolve.**
@@ -73,6 +76,31 @@ overrides borderless full screen on the editor. GNOME controls the buttons.
 It changes no global settings. Other window managers and translated window
 titles may behave differently.
 
+## Automatic NVIDIA acceleration
+
+The [private FFmpeg build](../../Formula/resolve-ffmpeg.rb) includes NVDEC
+and NVENC. It uses the NVIDIA driver already installed on the host. Homebrew
+may compile it on the first install. It leaves the default FFmpeg on PATH
+untouched. No CUDA toolkit, project change or new menu option is needed.
+
+The reader tries NVDEC for H.264 8-bit and HEVC 8/10-bit 4:2:0. It copies
+decoded frames into system memory for v210 packing and cache reuse. 4:2:2,
+10-bit H.264 and clips over the concurrent GPU allocation budget use CPU
+decoding. If the driver fails, the reader reopens the same input and retries
+the requested frame in software. AAC and PCM conversion run on the CPU.
+
+Deliver tries NVENC independently for each final MP4. A missing driver, busy
+encoder, unsupported format, failed encode or failed output check triggers
+a software retry from the retained intermediate. A retry can take longer.
+Resolve itself still needs a supported GPU for rendering.
+
+To verify the selected decoder for a compatible file, run
+`DAKOTA_TRACE=1 davinci-resolve --check "/path/to/clip.mp4"`. To trace
+completed encoder choices, launch with `DAKOTA_TRACE=1 davinci-resolve`
+and check the terminal for `Verified h264_nvenc`, `Verified hevc_nvenc`,
+`Verified libx264` or `Verified libx265`. To test the integrated software
+path, close Resolve and start `DAKOTA_RESOLVE_CPU=1 davinci-resolve`.
+
 ## Export an MP4 from Deliver
 
 1. In the default local project library, open **Deliver** and select
@@ -85,7 +113,8 @@ titles may behave differently.
    while the progress bar appears full.
 
 The two SDR presets follow timeline size and frame rate. H.264 uses 8-bit
-4:2:0 (x264 CRF 17). HEVC uses 10-bit 4:2:0 (x265 CRF 19, hvc1). Both
+4:2:0 (NVENC CQ 17 or x264 CRF 17). HEVC uses 10-bit 4:2:0 (NVENC CQ 19 or
+x265 CRF 19, hvc1). File sizes and quality can differ across encoders. Both
 encode the stereo mix as AAC at a target of 256 kb/s and optimize the MP4
 for progressive download. Use even dimensions. Test a short section first.
 
@@ -141,7 +170,13 @@ brew ruby test/resolve_download_strategy.rb
 bash test/resolve_linux.sh
 bash test/resolve_linux.sh "$(brew --prefix)/bin/davinci-resolve"
 brew test agammemnon/tap/libxcrypt-compat
+brew test agammemnon/tap/resolve-ffmpeg
 ```
+
+On an NVIDIA test host, run
+`EXPECT_DECODER=nvdec EXPECT_NVENC=1 bash test/resolve_linux.sh`
+to require both hardware paths. The test compares packed frames and seeks
+with software output and exercises forced CPU mode too.
 
 For a release, also launch via the desktop entry in an isolated profile.
 Drop a new H.264/AAC clip and an HEVC clip from a late-mounted drive into

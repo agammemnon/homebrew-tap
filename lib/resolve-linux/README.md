@@ -32,8 +32,8 @@ brew install --cask agammemnon/tap/davinci-resolve-linux
 ```
 
 Skip the two trust commands if your Homebrew version does not use tap trust.
-The cask extracts the editor into the Caskroom, builds the reader and frame
-helper from this directory, and uses a private `libcrypt.so.1` compatibility
+The cask extracts the editor into the Caskroom, builds the MP4 and window
+helpers from this directory, and uses a private `libcrypt.so.1` compatibility
 library. Launch normally and complete Blackmagic's first-run setup. USB
 panels and DeckLink drivers require separate setup.
 
@@ -51,8 +51,8 @@ Variable frame rates, HDR, rotation, extra tracks, nonzero track starts and
 other layouts can fall outside this subset. Rejected files pass through to
 Resolve. Remote URLs and in-progress downloads are outside this workflow.
 
-This is an unofficial FFmpeg import path. It does not unlock Studio features
-or add H.264/HEVC export. A process-local `LD_PRELOAD` adapter checks read-only
+This is an unofficial FFmpeg integration for Resolve Free. It does not
+unlock Studio features. A process-local `LD_PRELOAD` adapter checks read-only
 MP4 opens against a private, read-only FUSE mount. It checks the executable's
 identity and restores the loader environment for child processes. A separate
 reader decodes on demand and presents a seekable QuickTime stream as v210
@@ -73,6 +73,42 @@ overrides borderless full screen on the editor. GNOME controls the buttons.
 It changes no global settings. Other window managers and translated window
 titles may behave differently.
 
+## Export an MP4 from Deliver
+
+1. In the default local project library, open **Deliver** and select
+   **MP4 - H.264 + AAC** or **MP4 - H.265 + AAC** from the preset menu.
+2. Set the filename and location. Keep **Single clip** and the preset's
+   video and audio settings. If the header changes to **Custom Export**,
+   select the preset again before queuing.
+3. Choose **Add to Render Queue**, then **Render All**. Wait for completion
+   and check the MP4 in the selected folder. The last step can take time
+   while the progress bar appears full.
+
+The two SDR presets follow timeline size and frame rate. H.264 uses 8-bit
+4:2:0 (x264 CRF 17). HEVC uses 10-bit 4:2:0 (x265 CRF 19, hvc1). Both
+encode the stereo mix as AAC at a target of 256 kb/s and optimize the MP4
+for progressive download. Use even dimensions. Test a short section first.
+
+Resolve's own codec controls still show the intermediate APV/FLAC settings.
+Allow space for the full intermediate **and** the final MP4 in the output
+directory. For tagged jobs, the launcher redirects the render into a private
+temporary file there. When the render thread closes the file, FFmpeg encodes
+the MP4. The launcher checks the frame count, codecs, dimensions, frame rate
+and audio before publishing it. No separate converter, folder watcher or
+manual file swap is required. Resolve's **Replace** prompt still applies.
+Choose a fresh name to protect an existing file. If a file appears during
+encoding the helper uses a numbered suffix. Check desktop notifications or
+terminal output for errors. An abrupt shutdown may leave hidden
+`.resolve-*` files in the export directory.
+
+This depends on the local library's render job XML in Resolve Free 21.2.2
+for Linux. The launcher temporarily adds missing presets to that library
+and removes its entries on normal exit. Existing presets of the same name
+are left alone. Avoid those names for personal presets. Other libraries,
+individual clips, custom codec settings and Quick Export are outside this
+workflow. Recheck jobs on version changes and use the integrated launcher
+to render queued jobs.
+
 ## Check or bypass the integration
 
 ```sh
@@ -83,8 +119,8 @@ davinci-resolve --stock
 The first command probes files without opening the editor. Look for `v210`
 and, for AAC audio, `pcm_s24be`. Seeing the input codec means the file passed
 through. If the view cannot start, the desktop launcher falls back to normal
-Resolve with the window helper. Run from a terminal to see errors. The
-`--stock` option bypasses both helpers. Close Resolve before switching modes.
+Resolve with Deliver and window helpers. Run from a terminal to see errors.
+The `--stock` option bypasses all helpers. Close Resolve before switching modes.
 
 Update with `brew upgrade --cask agammemnon/tap/davinci-resolve-linux`.
 If a library upgrade changes its ABI, rebuild the helpers with
@@ -96,7 +132,7 @@ Projects and preferences remain in the user profile.
 
 Run from the tap root. The shell test creates small synthetic files,
 checks supported formats, pass-through and source checksums, and exercises
-the launcher with a stub editor. Supplying the installed executable tests
+the launcher, job filters, preset lifecycle and encoders. Supplying the installed executable tests
 its reader without starting the GUI. No Blackmagic download is needed for
 the source and registration tests.
 
@@ -110,5 +146,8 @@ brew test agammemnon/tap/libxcrypt-compat
 For a release, also launch via the desktop entry in an isolated profile.
 Drop a new H.264/AAC clip and an HEVC clip from a late-mounted drive into
 the Media Pool, check the video and audio on a timeline, switch between
-Cut and Edit, and verify window controls. After uninstall, check the desktop
+Cut and Edit, and verify window controls. Queue both Deliver presets and
+check each MP4 with ffprobe, including frame count, audio and video. Check
+that Custom Export still works and a cancelled job leaves no finished MP4.
+After uninstall, check the desktop
 entry, icon and command are gone and the project library remains.

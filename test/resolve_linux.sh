@@ -18,6 +18,8 @@ exit 19
 SH
   chmod +x "$work/support/resolve-stock"
   export MARKER="$work/started"
+  export HOME="$work/home"
+  mkdir "$HOME"
   unset DISPLAY
   for option in --stock ''; do
     : >"$MARKER"
@@ -47,3 +49,6 @@ test "$(grep -c 'codec_name=v210.*width=160.*height=96.*nb_frames=24' "$work/res
 grep -q 'codec_name=pcm_s24be.*sample_rate=48000.*channels=2' "$work/result"
 grep -q 'codec_name=mpeg4' "$work/result"
 sha256sum -c "$work/sources"
+if [ "$#" -eq 0 ]; then
+  /usr/bin/python3 -I -B "$(dirname "$0")/resolve_deliver.py" "$work/support" "$avc"
+fi

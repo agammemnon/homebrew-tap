@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Start DaVinci Resolve Free with live MP4 import and GNOME window controls."""
+"""Start DaVinci Resolve Free with MP4 import, Deliver presets and GNOME window controls."""
 import argparse
 import os
 from pathlib import Path
@@ -10,6 +10,9 @@ import time
 
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parent
+sys.path.insert(0, str(ROOT))
+sys.dont_write_bytecode = True
+import deliver
 STOCK = ROOT / "resolve-stock"
 SELF = [sys.executable, "-I", str(SCRIPT)]
 
@@ -24,19 +27,32 @@ def stop(process):
             process.wait()
 
 
-def app_env(view):
+def app_env(view, channel=None):
     env = os.environ.copy()
     env.pop("DAKOTA_CHECK_VIEW", None)
-    if view:
+    env.pop("DAKOTA_DELIVER_FD", None)
+    env.pop("DAKOTA_MOVIE_VIEW", None)
+    if channel is not None:
+        env["DAKOTA_DELIVER_FD"] = str(channel.fileno())
+    if view or channel is not None:
         previous = env.get("LD_PRELOAD", "")
         env["DAKOTA_PARENT_PRELOAD"] = previous
         env["LD_PRELOAD"] = str(ROOT / "mp4-path.so") + (":" + previous if previous else "")
+    if view:
         env["DAKOTA_MOVIE_VIEW"] = str(view)
     return env
 
 
 def run_editor(view, files):
-    app = sp.Popen([STOCK, *files], env=app_env(view))
+    with deliver.integration() as channel:
+        fds = (channel.fileno(),) if channel is not None else ()
+        app = sp.Popen([STOCK, *files], env=app_env(view, channel), pass_fds=fds)
+        if channel is not None:
+            channel.close()
+        return wait_editor(app)
+
+
+def wait_editor(app):
     watcher = None
     try:
         if os.environ.get("DISPLAY"):
@@ -99,7 +115,7 @@ def check(view, files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--stock", action="store_true", help="Bypass MP4 import and the title bar helper")
+    mode.add_argument("--stock", action="store_true", help="Bypass all integration helpers")
     mode.add_argument("--check", action="store_true", help="Probe MP4 files without opening Resolve")
     parser.add_argument("paths", nargs="*")
     if len(sys.argv) >= 5 and sys.argv[1] == "--private":

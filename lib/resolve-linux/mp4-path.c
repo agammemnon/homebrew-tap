@@ -1,5 +1,4 @@
-// Local Resolve file adapter, x86_64 Linux. Only existing, regular .mp4
-// files opened for reading qualify. The original path is always the fallback.
+// Process-local MP4 reader and optional Deliver integration for Resolve on x86-64 Linux.
 #define _GNU_SOURCE
 #include "version.h"
 #include <dlfcn.h>
@@ -13,6 +12,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "deliver.h"
 
 static char mountpoint[PATH_MAX];
 static int active;
@@ -23,6 +23,7 @@ static FILE *(*realfile)(const char *, const char *);
 static int (*realstat)(int, const char *, struct stat *, int);
 
 __attribute__((constructor)) static void init(void) {
+  realclose = dlsym(RTLD_NEXT, "close");
   realopen = dlsym(RTLD_NEXT, "open64");
   realat = dlsym(RTLD_NEXT, "openat64");
   realfile = dlsym(RTLD_NEXT, "fopen64");
@@ -31,8 +32,7 @@ __attribute__((constructor)) static void init(void) {
   const char *install = getenv("RESOLVE_INSTALL_LOCATION");
   char expected[PATH_MAX];
   struct stat current, desired;
-  if (!root || !realopen || !realat || !realfile || !realstat ||
-      strncmp(root, "/tmp/resolve-mp4-", 17) || strlen(root) >= sizeof mountpoint)
+  if (!realopen || !realat || !realfile || !realstat || !realclose)
     return;
   const char *probe = getenv("DAKOTA_CHECK_VIEW");
   if (!probe) {
@@ -43,7 +43,13 @@ __attribute__((constructor)) static void init(void) {
   if (realstat(AT_FDCWD, "/proc/self/exe", &current, 0) || realstat(AT_FDCWD, probe, &desired, 0) ||
       current.st_dev != desired.st_dev || current.st_ino != desired.st_ino)
     return;
-  strcpy(mountpoint, root);
+  if (!getenv("DAKOTA_CHECK_VIEW"))
+    enable_delivery(getenv("DAKOTA_DELIVER_FD"));
+  unsetenv("DAKOTA_DELIVER_FD");
+  if (root && !strncmp(root, "/tmp/resolve-mp4-", 17) && strlen(root) < sizeof mountpoint) {
+    strcpy(mountpoint, root);
+    active = 1;
+  }
   // Scope the adapter to this program; restore the original launch environment
   // before the application can create helper processes.
   const char *saved = getenv("DAKOTA_PARENT_PRELOAD");
@@ -54,7 +60,6 @@ __attribute__((constructor)) static void init(void) {
   unsetenv("DAKOTA_PARENT_PRELOAD");
   unsetenv("DAKOTA_MOVIE_VIEW");
   unsetenv("DAKOTA_CHECK_VIEW");
-  active = 1;
 }
 
 static int candidate(const char *p) {
@@ -102,6 +107,11 @@ static int opening(int dir, const char *p, int flags, mode_t mode) {
         return file;
       errno = saved;
     }
+  }
+  if (monitor_output(p, flags)) {
+    int fd = begin_output(p);
+    if (fd != -2)
+      return fd;
   }
   return dir == AT_FDCWD ? realopen(p, flags, mode) : realat(dir, p, flags, mode);
 }

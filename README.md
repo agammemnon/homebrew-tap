@@ -71,7 +71,9 @@ Casks provide pre-built GUI applications with desktop integration.
 **davinci-resolve-linux** installs DaVinci Resolve Free on x86-64 Linux. On
 Bluefin Dakota, launch **DaVinci Resolve** from GNOME and drag supported
 H.264 or HEVC MP4s into the Media Pool, including files added after startup.
-The cask builds the FFmpeg reader and GNOME title-bar helper automatically.
+On Deliver choose **MP4 - H.264 + AAC** or **MP4 - H.265 + AAC** and queue
+a single clip. The launcher handles FFmpeg and GNOME window controls.
+Allow temporary space for a full APV render alongside the final MP4.
 
 On an uncached download, the cask sends a [generic registration profile](lib/resolve_download_strategy.rb)
 to Blackmagic Design. Review the [requirements and limitations](lib/resolve-linux/README.md)

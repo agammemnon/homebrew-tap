@@ -97,7 +97,9 @@ cask "davinci-resolve-linux" do
     Resolve uses your host GPU drivers and X11 or XWayland.
     Live H.264/HEVC MP4 import uses FFmpeg, /dev/fuse, user namespaces and bubblewrap.
     The launcher requests GNOME window controls and overrides borderless editor mode.
-    Run davinci-resolve --stock to bypass both helpers.
+    Deliver includes MP4 - H.264 + AAC and MP4 - H.265 + AAC in the default local library.
+    Leave the preset selected. FFmpeg needs temporary disk space for a full APV render.
+    Run davinci-resolve --stock to bypass the integration.
     This cask leaves your project libraries and preferences in place on uninstall.
   EOS
 end

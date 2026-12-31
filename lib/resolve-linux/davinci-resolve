@@ -106,7 +106,8 @@ def check(view, files):
     env["DAKOTA_CHECK_VIEW"] = str(probe)
     for file in files:
         print(file, flush=True)
-        sp.run([probe, "-v", "error", "-of", "compact", "-show_entries",
+        sp.run([probe, "-v", "error", "-read_intervals", "%+#1", "-count_packets",
+                "-of", "compact", "-show_entries",
                 "stream=codec_name,width,height,nb_frames,sample_rate,channels",
                 str(Path(file).absolute())], env=env, check=True, timeout=30)
     return 0

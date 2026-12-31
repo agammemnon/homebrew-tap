@@ -22,8 +22,16 @@ int main(int argc, char **argv) {
       if (a != b)
         throw std::runtime_error("frame mismatch at " + std::to_string(i));
     };
-    for (unsigned i : {m.frames - 1, 0U, m.frames / 2, m.frames / 4, m.frames - 2})
+    // Keep the decoder open but evict decoded and packed frames so even a
+    // tiny clip exercises backwards seeks with pending reordered frames.
+    for (unsigned i : {m.frames - 1, 0U, m.frames / 2, m.frames / 4, m.frames - 2, 0U}) {
+      pool.table.clear();
+      pool.queue.clear();
+      pool.used = 0;
+      candidate.lane(i).recent.clear();
+      cpu.lane(i).recent.clear();
       compare(i);
+    }
     for (unsigned i = 0; i < m.frames; i++)
       compare(i);
     auto &d = candidate.lane(0).vd;

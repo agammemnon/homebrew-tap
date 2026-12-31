@@ -429,17 +429,25 @@ struct Session {
   std::list<std::pair<int64_t, Bytes>> recent;
   Bytes pcm, shortAudio;
   Session(Source &s, const Description &desc) : source(s), m(desc) {}
-  const AVFrame *decode(int64_t n, AVBufferRef *device) {
+  const AVFrame *decode(int64_t n, AVBufferRef *device, bool retrySeek = true) {
     if (!vd)
       vd = std::make_unique<Decoder>(source.fd, m.video, device, &m);
     auto &d = *vd;
     AVRational tb{int(m.fpsD), int(m.fpsN)};
-    if (n <= d.pos || (n - d.pos > 32 && (m.keys.empty() || region(n) != region(d.pos))))
+    const bool seeking = n <= d.pos || (n - d.pos > 32 && (m.keys.empty() || region(n) != region(d.pos)));
+    if (seeking)
       d.seek(std::max<int64_t>(0, n - std::max(4, d.ctx->has_b_frames + 1)), tb);
     int tries = 0;
     while (d.next()) {
       d.pos = d.number(tb);
+      // A flushed decoder can still return a delayed B-frame from before
+      // the seek. Retry with a clean decoder once, before caching anything.
+      if (d.pos > n && seeking && retrySeek) {
+        vd.reset();
+        return decode(n, device, false);
+      }
       require(compatibleFrame(m, d.frame), "unexpected decoded format");
+      require(d.pos <= n && ++tries <= 5000, "non-uniform timestamps or excessively long GOP");
       pool.keep({source.id, d.pos}, d.frame);
       if (d.pos == n) {
         if (tracing && !reported) {
@@ -449,7 +457,6 @@ struct Session {
         }
         return d.frame;
       }
-      require(d.pos < n && ++tries < 5000, "non-uniform timestamps or excessively long GOP");
     }
     throw std::runtime_error("unexpected end of video");
   }

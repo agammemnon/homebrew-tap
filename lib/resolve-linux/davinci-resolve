@@ -1,0 +1,146 @@
+#!/usr/bin/python3 -I
+"""Start DaVinci Resolve Free with live MP4 import and GNOME window controls."""
+import argparse
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+SCRIPT = Path(__file__).resolve()
+ROOT = SCRIPT.parent
+STOCK = ROOT / "resolve-stock"
+SELF = [sys.executable, "-I", str(SCRIPT)]
+
+
+def stop(process):
+    if process and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except sp.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def app_env(view):
+    env = os.environ.copy()
+    env.pop("DAKOTA_CHECK_VIEW", None)
+    if view:
+        previous = env.get("LD_PRELOAD", "")
+        env["DAKOTA_PARENT_PRELOAD"] = previous
+        env["LD_PRELOAD"] = str(ROOT / "mp4-path.so") + (":" + previous if previous else "")
+        env["DAKOTA_MOVIE_VIEW"] = str(view)
+    return env
+
+
+def run_editor(view, files):
+    app = sp.Popen([STOCK, *files], env=app_env(view))
+    watcher = None
+    try:
+        if os.environ.get("DISPLAY"):
+            try:
+                watcher = sp.Popen([ROOT / "titlebar", str(app.pid)])
+            except OSError as exc:
+                print(f"Title bar helper unavailable: {exc}", file=sys.stderr)
+        try:
+            return app.wait()
+        except KeyboardInterrupt:
+            return app.wait()
+    finally:
+        stop(watcher)
+
+
+def private(uid, gid, work, args):
+    # The parent namespace maps only this user. Never run the editor as uid 0.
+    mapping = list(map(int, Path("/proc/self/uid_map").read_text().split()))
+    if os.getuid() != 0 or not uid or mapping != [0, uid, 1]:
+        raise RuntimeError("Expected a private user namespace.")
+    view = work / "view"
+    view.mkdir(mode=0o700)
+    env = dict(os.environ, PATH="/usr/bin:/bin")
+    env.pop("LD_LIBRARY_PATH", None)
+    reader = sp.Popen([ROOT / "view", view], env=env)
+    try:
+        deadline = time.monotonic() + 5
+        while not os.path.ismount(view):
+            if reader.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Cannot start MP4 view.")
+            time.sleep(0.025)
+        cmd = ["/usr/bin/bwrap", "--unshare-user", "--uid", str(uid), "--gid", str(gid)]
+        if args.check:
+            cmd += ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        else:
+            cmd += ["--dev-bind", "/", "/"]
+        child = sp.Popen([*cmd, "--", *SELF, "--inside", str(view), *sys.argv[5:]])
+        try:
+            return child.wait()
+        except KeyboardInterrupt:
+            return child.wait()
+    finally:
+        if os.path.ismount(view):
+            sp.run(["/usr/bin/umount", "-l", "--", view], check=False, timeout=5)
+        stop(reader)
+
+
+def check(view, files):
+    env = app_env(view)
+    probe = ROOT / "ffprobe"
+    env["DAKOTA_CHECK_VIEW"] = str(probe)
+    for file in files:
+        print(file, flush=True)
+        sp.run([probe, "-v", "error", "-of", "compact", "-show_entries",
+                "stream=codec_name,width,height,nb_frames,sample_rate,channels",
+                str(Path(file).absolute())], env=env, check=True, timeout=30)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stock", action="store_true", help="Bypass MP4 import and the title bar helper")
+    mode.add_argument("--check", action="store_true", help="Probe MP4 files without opening Resolve")
+    parser.add_argument("paths", nargs="*")
+    if len(sys.argv) >= 5 and sys.argv[1] == "--private":
+        return private(int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), parser.parse_args(sys.argv[5:]))
+    if not os.getuid():
+        raise RuntimeError("Launch as your normal desktop user.")
+    if len(sys.argv) >= 3 and sys.argv[1] == "--inside":
+        view = Path(sys.argv[2])
+        args = parser.parse_args(sys.argv[3:])
+        if args.check:
+            return check(view, args.paths)
+        # Do not retry a failed editor launch or reopen an exited session.
+        (view.parent / "started").touch()
+        print("Resolve MP4 view ready on demand", file=sys.stderr, flush=True)
+        return run_editor(view, args.paths)
+
+    args = parser.parse_args()
+    if args.check and not args.paths:
+        parser.error("Specify one or more MP4 files for --check")
+    if args.stock:
+        os.execv(STOCK, [str(STOCK), *args.paths])
+    # Resolve handles single-instance requests itself. Its main thread can
+    # change name after startup, so process-name checks are unreliable.
+    # Receive mounts added after launch, but never propagate our view to the host.
+    with tempfile.TemporaryDirectory(prefix="resolve-mp4-", dir="/tmp") as work:
+        cmd = ["/usr/bin/unshare", "--user", "--map-root-user", "--mount",
+               "--propagation", "slave", "--", *SELF, "--private",
+               str(os.getuid()), str(os.getgid()), work, *sys.argv[1:]]
+        try:
+            rc = sp.run(cmd).returncode
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            rc = 1
+        if args.check or rc <= 0 or (Path(work) / "started").exists():
+            return rc
+    print("MP4 view unavailable. Opening standard Resolve.", file=sys.stderr)
+    return run_editor(None, args.paths)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, sp.SubprocessError) as exc:
+        sys.exit(f"Resolve MP4: {exc}")

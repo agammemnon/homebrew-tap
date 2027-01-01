@@ -1,0 +1,55 @@
+#!/bin/bash
+# Run in the read-only test-bot job. Use the same version, filenames and
+# bottle DSL as Homebrew, including the _N suffix on formula revisions.
+set -euo pipefail
+formula=agammemnon/tap/resolve-ffmpeg
+tap=$(brew --repository agammemnon/tap)
+path=Formula/resolve-ffmpeg.rb
+
+case "$1" in
+  check)
+    git -C "$tap" cat-file -e "$BASE_SHA^{commit}" || git -C "$tap" fetch origin "$BASE_SHA"
+    if git -C "$tap" diff --quiet "$BASE_SHA" HEAD -- "$path"; then
+      exit 0
+    fi
+    info=$(brew info --json=v2 "$formula")
+    version=$(jq -er '.formulae[0] | .versions.stable + (if .revision > 0 then "_\(.revision)" else "" end)' <<<"$info")
+    [[ $version =~ ^[0-9]+(\.[0-9]+)*(_[0-9]+)?$ ]]
+    url="https://github.com/$GITHUB_REPOSITORY/releases/download/resolve-ffmpeg-$version"
+    if jq -e --arg url "$url" '.formulae[0].bottle.stable |
+      .root_url == $url and .files.x86_64_linux != null' <<<"$info" >/dev/null; then
+      # Check the public release before test-bot builds anything locally.
+      brew fetch --force-bottle "$formula"
+      brew install "$formula"
+      jq -e '.poured_from_bottle == true' "$(brew --prefix "$formula")/INSTALL_RECEIPT.json"
+      brew test "$formula"
+      brew uninstall "$formula"
+    else
+      echo "version=$version" >>"$GITHUB_OUTPUT"
+    fi
+    ;;
+  stage)
+    : "${VERSION:?missing package version}"
+    # test-bot has already built, poured and tested this exact archive.
+    metadata="resolve-ffmpeg--$VERSION.x86_64_linux.bottle.json"
+    file="resolve-ffmpeg-$VERSION.x86_64_linux.bottle.tar.gz"
+    url="https://github.com/$GITHUB_REPOSITORY/releases/download/resolve-ffmpeg-$VERSION"
+    digest=$(jq -er --arg f "$formula" --arg url "$url" --arg file "$file" '
+      .[$f].bottle | select(.root_url == $url) | .tags.x86_64_linux |
+      select(.filename == $file) | .sha256' "$metadata")
+    mkdir release
+    cp "${metadata%.json}.tar.gz" "release/$file"
+    echo "$digest  release/$file" | sha256sum -c -
+    brew bottle --merge --write --no-commit --no-all-checks "$metadata"
+    cp "$tap/$path" release/resolve-ffmpeg.rb
+    # Distribute the corresponding unmodified sources alongside the binary.
+    brew ruby -e '
+      f = Formulary.factory("agammemnon/tap/resolve-ffmpeg")
+      [f.stable, f.resource("nv-codec-headers")].each do |r|
+        r.fetch
+        r.verify_download_integrity(r.cached_download)
+        FileUtils.cp r.cached_download, "release/" + r.cached_download.basename.to_s.split("--", 2).last
+      end'
+    ;;
+  *) exit 2 ;;
+esac

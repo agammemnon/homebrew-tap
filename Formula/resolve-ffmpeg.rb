@@ -61,6 +61,9 @@ class ResolveFfmpeg < Formula
     assert_match "h264_nvenc", encoders
     assert_match "hevc_nvenc", encoders
     assert_match "cuda", shell_output("#{libexec}/bin/ffmpeg -hide_banner -hwaccels")
+    %w[h264 hevc].each do |codec|
+      assert_match "cuda", shell_output("#{libexec}/bin/ffmpeg -hide_banner -h decoder=#{codec}")
+    end
     assert_path_exists libexec/"lib/libavcodec.a"
   end
 end

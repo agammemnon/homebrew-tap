@@ -8,7 +8,6 @@ class LibxcryptCompat < Formula
   keg_only "only applications that require libcrypt.so.1 should use this ABI"
 
   depends_on arch: :x86_64
-  depends_on "glibc"
   depends_on :linux
 
   def install

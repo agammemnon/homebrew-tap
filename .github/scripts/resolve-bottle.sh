@@ -9,7 +9,7 @@ path=Formula/resolve-ffmpeg.rb
 case "$1" in
   check)
     git -C "$tap" cat-file -e "$BASE_SHA^{commit}" || git -C "$tap" fetch origin "$BASE_SHA"
-    if git -C "$tap" diff --quiet "$BASE_SHA" HEAD -- "$path"; then
+    if git -C "$tap" diff --quiet "$BASE_SHA" HEAD -- "$path" Formula/libxcrypt-compat.rb; then
       exit 0
     fi
     info=$(brew info --json=v2 "$formula")
@@ -20,10 +20,17 @@ case "$1" in
       .root_url == $url and .files.x86_64_linux != null' <<<"$info" >/dev/null; then
       # Check the public release before test-bot builds anything locally.
       brew fetch --force-bottle "$formula"
-      brew install "$formula"
-      jq -e '.poured_from_bottle == true' "$(brew --prefix "$formula")/INSTALL_RECEIPT.json"
+      # Install the compatibility library first, as the cask does. Forcing a
+      # different glibc here can leave core FFmpeg unable to find libstdc++.
+      brew install agammemnon/tap/libxcrypt-compat
+      brew install "$formula" ffmpeg
+      for dep in "$formula" ffmpeg; do
+        jq -e '.poured_from_bottle == true' "$(brew --prefix "$dep")/INSTALL_RECEIPT.json"
+      done
+      "$(brew --prefix ffmpeg)/bin/ffmpeg" -version
+      "$(brew --prefix ffmpeg)/bin/ffprobe" -version
       brew test "$formula"
-      brew uninstall "$formula"
+      brew uninstall "$formula" agammemnon/tap/libxcrypt-compat
     else
       echo "version=$version" >>"$GITHUB_OUTPUT"
     fi

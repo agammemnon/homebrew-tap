@@ -5,6 +5,12 @@ class ResolveFfmpeg < Formula
   sha256 "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
   license all_of: ["LGPL-2.1-or-later", "MIT"]
 
+  bottle do
+    root_url "https://github.com/agammemnon/homebrew-tap/releases/download/resolve-ffmpeg-9.1"
+    rebuild 1
+    sha256 x86_64_linux: "3be60f427950ccddc5367fa64dac33921ff44b0d186a416d0b7d6af61f2b79a1"
+  end
+
   depends_on "nasm" => :build
   depends_on "pkgconf" => :build
   depends_on arch: :x86_64
@@ -61,6 +67,9 @@ class ResolveFfmpeg < Formula
     assert_match "h264_nvenc", encoders
     assert_match "hevc_nvenc", encoders
     assert_match "cuda", shell_output("#{libexec}/bin/ffmpeg -hide_banner -hwaccels")
+    %w[h264 hevc].each do |codec|
+      assert_match "cuda", shell_output("#{libexec}/bin/ffmpeg -hide_banner -h decoder=#{codec}")
+    end
     assert_path_exists libexec/"lib/libavcodec.a"
   end
 end

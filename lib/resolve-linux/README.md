@@ -79,9 +79,11 @@ titles may behave differently.
 ## Automatic NVIDIA acceleration
 
 The [private FFmpeg build](../../Formula/resolve-ffmpeg.rb) includes NVDEC
-and NVENC. It uses the NVIDIA driver already installed on the host. Homebrew
-may compile it on the first install. It leaves the default FFmpeg on PATH
-untouched. No CUDA toolkit, project change or new menu option is needed.
+and NVENC. Homebrew downloads a prebuilt bottle on x86-64 Linux with the
+standard `/home/linuxbrew/.linuxbrew` prefix. The same bottle works with
+or without an NVIDIA driver. The cask still compiles its small C and C++
+helpers locally. The default FFmpeg on PATH stays untouched. No CUDA
+toolkit, project change or new menu option is needed.
 
 The reader tries NVDEC for H.264 8-bit and HEVC 8/10-bit 4:2:0. It copies
 decoded frames into system memory for v210 packing and cache reuse. 4:2:2,
@@ -186,3 +188,17 @@ check each MP4 with ffprobe, including frame count, audio and video. Check
 that Custom Export still works and a cancelled job leaves no finished MP4.
 After uninstall, check the desktop
 entry, icon and command are gone and the project library remains.
+
+## Maintaining the Linux bottle
+
+Update `Formula/resolve-ffmpeg.rb` in a branch of this tap. Bump the
+formula revision for changes to the build without a new FFmpeg version.
+The existing scheduled bump PRs use the same release path. A Resolve-only
+cask update reuses the current bottle.
+
+The required `test-bot` check publishes the tested bottle and matching
+sources to a versioned GitHub release. It uses the bump workflow's
+`PAT_TOKEN` to commit Homebrew's bottle block to the tested PR head.
+The follow-up run installs from the public release and checks the receipt
+before merge. No `pr-pull` label is needed. For a version update from a
+fork, bring the change onto a branch in this repository to publish.

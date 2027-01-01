@@ -26,12 +26,10 @@ cask "davinci-resolve-linux" do
   depends_on arch: :x86_64
   depends_on formula: "agammemnon/tap/libxcrypt-compat"
   depends_on formula: "agammemnon/tap/resolve-ffmpeg"
+  depends_on formula: "agammemnon/tap/resolve-helpers"
   depends_on formula: "ffmpeg"
-  depends_on formula: "libfuse"
-  depends_on formula: "libx11"
   depends_on formula: "mesa-glu"
   depends_on formula: "squashfs"
-  depends_on formula: "xorgproto"
   depends_on :linux
 
   binary "support/davinci-resolve"
@@ -41,8 +39,20 @@ cask "davinci-resolve-linux" do
 
   preflight_steps do
     run "/bin/sh", args: ["-eu", "-c", <<~SH], chdir: "{{staged_path}}"
-      tap=$("{{HOMEBREW_PREFIX}}/bin/brew" --repository agammemnon/tap)
-      /bin/sh "$tap/lib/resolve-linux/build.sh" "{{staged_path}}/support" "{{HOMEBREW_PREFIX}}"
+      prefix="{{HOMEBREW_PREFIX}}"
+      src=$("$prefix/bin/brew" --repository agammemnon/tap)/lib/resolve-linux
+      test -x /usr/bin/python3
+      mkdir -p support
+      install -m 0755 "$src/davinci-resolve" support/
+      install -m 0644 "$src/deliver.py" "$src/deliver.xml" support/
+      for helper in view mp4-path.so titlebar; do
+        target="$prefix/opt/resolve-helpers/libexec/$helper"
+        test -r "$target"
+        ln -sfn "$target" "support/$helper"
+      done
+      ln -sfn "$prefix/opt/ffmpeg/bin/ffmpeg" support/ffmpeg
+      ln -sfn "$prefix/opt/ffmpeg/bin/ffprobe" support/ffprobe
+      ln -sfn "$prefix/opt/resolve-ffmpeg/libexec/bin/ffmpeg" support/ffmpeg-nv
     SH
 
     unless_path_exists "resolve/bin/resolve" do

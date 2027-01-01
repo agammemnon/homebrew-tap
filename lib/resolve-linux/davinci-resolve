@@ -77,7 +77,13 @@ def private(uid, gid, work, args):
     view.mkdir(mode=0o700)
     env = dict(os.environ, PATH="/usr/bin:/bin")
     env.pop("LD_LIBRARY_PATH", None)
-    reader = sp.Popen([ROOT / "view", view], env=env)
+    # A brewed glibc can hide the host's NVIDIA libraries. As for NVENC,
+    # use the host loader for the reader, retaining its libfuse search path.
+    reader_cmd = [ROOT / "view", view]
+    loader = Path("/lib64/ld-linux-x86-64.so.2")
+    if loader.is_file() and Path("/dev/nvidiactl").exists():
+        reader_cmd.insert(0, loader)
+    reader = sp.Popen(reader_cmd, env=env)
     try:
         deadline = time.monotonic() + 5
         while not os.path.ismount(view):

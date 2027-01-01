@@ -9,6 +9,11 @@ class ResolveHelpers < Formula
     skip "Versioned with the tap's native helper sources"
   end
 
+  bottle do
+    root_url "https://github.com/agammemnon/homebrew-tap/releases/download/resolve-helpers-1.0.0"
+    sha256 cellar: :any, x86_64_linux: "3c8cbcb41a4b465321bcdb206ab8dfc40b30ae319a7406343e17bef1c4891533"
+  end
+
   depends_on "agammemnon/tap/resolve-ffmpeg" => :build
   depends_on "xorgproto" => :build
   depends_on arch: :x86_64

@@ -5,6 +5,12 @@ class LibxcryptCompat < Formula
   sha256 "71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071"
   license "LGPL-2.1-or-later"
 
+  bottle do
+    root_url "https://github.com/agammemnon/homebrew-tap/releases/download/libxcrypt-compat-4.5.2"
+    rebuild 1
+    sha256 cellar: :any, x86_64_linux: "4d81b4db30b85b8c5219fd911d1cfd13a21813210669530e93c08ad00a0cf68b"
+  end
+
   keg_only "only applications that require libcrypt.so.1 should use this ABI"
 
   depends_on arch: :x86_64

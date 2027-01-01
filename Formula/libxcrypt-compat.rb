@@ -18,15 +18,14 @@ class LibxcryptCompat < Formula
 
   test do
     assert_path_exists lib/"libcrypt.so.1"
-    (testpath/"load.c").write <<~C
-      #define _GNU_SOURCE
-      #include <dlfcn.h>
-      int main(void) {
-        void *lib = dlopen("#{lib}/libcrypt.so.1", RTLD_NOW);
-        return !lib || !dlvsym(lib, "crypt", "GLIBC_2.2.5");
-      }
-    C
-    system ENV.cc, "load.c", "-ldl", "-o", "load"
-    system "./load"
+    system "/usr/bin/python3", "-I", "-c", <<~PY
+      import ctypes as c
+      library = c.CDLL("#{lib}/libcrypt.so.1")
+      dlvsym = c.CDLL("libdl.so.2").dlvsym
+      dlvsym.argtypes = (c.c_void_p, c.c_char_p, c.c_char_p)
+      dlvsym.restype = c.c_void_p
+      if not dlvsym(library._handle, b"crypt", b"GLIBC_2.2.5"):
+          raise SystemExit("Missing legacy crypt ABI")
+    PY
   end
 end

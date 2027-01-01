@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
+      pending: ${{ steps.resolve.outputs.pending }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -35,7 +35,7 @@ jobs:
 
       - run: brew test-bot --only-tap-syntax
 
-      - name: Check the public Resolve FFmpeg bottle
+      - name: Check the public Resolve bottles
         if: github.event_name == 'pull_request'
         id: resolve
         env:
@@ -45,14 +45,14 @@ jobs:
       - run: brew test-bot --only-formulae
         if: github.event_name == 'pull_request'
 
-      - name: Stage the tested Resolve FFmpeg bottle and sources
-        if: steps.resolve.outputs.version
+      - name: Stage tested Resolve bottles and sources
+        if: steps.resolve.outputs.pending
         env:
-          VERSION: ${{ steps.resolve.outputs.version }}
+          PENDING: ${{ steps.resolve.outputs.pending }}
         run: bash "$(brew --repository agammemnon/tap)/.github/scripts/resolve-bottle.sh" stage
 
       - name: Upload Resolve release
-        if: steps.resolve.outputs.version
+        if: steps.resolve.outputs.pending
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: resolve-release
@@ -75,7 +75,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.build.outputs.version }}
+      PENDING: ${{ needs.build.outputs.pending }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Require successful tests and a same-repository release branch
@@ -84,42 +84,54 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           test "$RESULT" = success
-          if [[ -n $VERSION ]]; then
+          if [[ -n $PENDING ]]; then
             test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
-            [[ $VERSION =~ ^[0-9]+(\.[0-9]+)*(_[0-9]+)?$ ]]
+            test "${{ github.event_name }}" = pull_request
+            read -ra items <<<"$PENDING"
+            for item in "${items[@]}"; do
+              [[ $item =~ ^(resolve-ffmpeg|resolve-helpers|libxcrypt-compat)=[0-9]+(\.[0-9]+)*(_[0-9]+)?$ ]]
+            done
           fi
 
       # No checkout or execution of PR code in this job.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        if: env.VERSION
+        if: env.PENDING
         with:
           name: resolve-release
           path: release
 
-      - name: Publish a versioned release without replacing any assets
-        if: env.VERSION
+      - name: Publish versioned releases without replacing existing assets
+        if: env.PENDING
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)" = "$HEAD_SHA"
-          tag="resolve-ffmpeg-$VERSION"
-          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # A retry after a failed push must use the already published checksum.
-            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p resolve-ffmpeg.rb -D published
-            diff <(sed '/^  bottle do$/,/^  end$/d' release/resolve-ffmpeg.rb) \
-                 <(sed '/^  bottle do$/,/^  end$/d' published/resolve-ffmpeg.rb)
-            cp published/resolve-ffmpeg.rb release/
-          else
-            gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --latest=false \
-              --title "resolve-ffmpeg $VERSION for x86-64 Linux" \
-              --notes "FFmpeg (LGPL-2.1-or-later) with NVIDIA codec headers (MIT). Includes matching sources and Homebrew build recipe. No Resolve binaries or drivers." \
-              release/resolve-ffmpeg-"$VERSION".x86_64_linux.bottle*.tar.gz \
-              release/ffmpeg-*.tar.xz release/nv-codec-headers-*.tar.gz release/resolve-ffmpeg.rb
+          mkdir updates
+          read -ra items <<<"$PENDING"
+          for item in "${items[@]}"; do
+            name=${item%=*}
+            version=${item#*=}
+            tag="$name-$version"
+            if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              # Retry an interrupted multi-bottle release without changing a public digest.
+              gh release download "$tag" -R "$GITHUB_REPOSITORY" -p "$name.rb" -D updates
+              diff <(sed '/^  bottle do$/,/^  end$/d' "release/$name/$name.rb") \
+                   <(sed '/^  bottle do$/,/^  end$/d' "updates/$name.rb")
+            else
+              gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --latest=false \
+                --title "$name $version for x86-64 Linux" \
+                --notes "Homebrew bottle with matching sources and build recipes. Contains no Resolve binaries or drivers." \
+                "release/$name/"*
+              cp "release/$name/$name.rb" updates/
+            fi
+          done
+          if [[ $PENDING == *resolve-ffmpeg=* && $PENDING != *resolve-helpers=* ]]; then
+            cp release/relink/resolve-helpers.rb updates/
           fi
 
-      - name: Commit only the formula if the tested PR head is still current
-        if: env.VERSION
+      - name: Commit all bottle checksums together if the PR head is still current
+        if: env.PENDING
         env:
           # Use the bump workflow's token so the new head gets its own checks.
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
@@ -127,10 +139,15 @@ jobs:
         run: |
           # GraphQL variables are literal here.
           # shellcheck disable=SC2016
-          gh api graphql -f query='mutation($input:CreateCommitOnBranchInput!) {
+          query='mutation($input:CreateCommitOnBranchInput!) {
             createCommitOnBranch(input:$input) { commit { url } }
-          }' -f "input[branch][repositoryNameWithOwner]=$GITHUB_REPOSITORY" \
-             -f "input[branch][branchName]=$BRANCH" -f "input[expectedHeadOid]=$HEAD_SHA" \
-             -f "input[message][headline]=resolve-ffmpeg: add $VERSION Linux bottle" \
-             -f 'input[fileChanges][additions][][path]=Formula/resolve-ffmpeg.rb' \
-             -f "input[fileChanges][additions][][contents]=$(base64 -w0 release/resolve-ffmpeg.rb)"
+          }'
+          for recipe in updates/*.rb; do
+            jq -Rs --arg path "Formula/${recipe##*/}" '{path:$path,contents:@base64}' < "$recipe"
+          done | jq -s --arg query "$query" --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" \
+            --arg head "$HEAD_SHA" --arg packages "$PENDING" \
+            '{query:$query,variables:{input:{
+              branch:{repositoryNameWithOwner:$repo,branchName:$branch},expectedHeadOid:$head,
+              message:{headline:("Add Linux bottles for " + $packages)},
+              fileChanges:{additions:.}
+            }}}' | gh api graphql --input -

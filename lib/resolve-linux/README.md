@@ -8,12 +8,13 @@ command. Both use the same launcher.
 
 Allow about 18 GiB of free space for the archive, extraction and application,
 plus space for any missing dependencies and your projects. You need a GPU
-and driver supported by Resolve, X11 or XWayland, Python 3 at
-`/usr/bin/python3`, and a host C and C++20 toolchain with Linux headers.
+and driver supported by Resolve, X11 or XWayland and Python 3 at
+`/usr/bin/python3`. Use the default Linux Homebrew prefix
+`/home/linuxbrew/.linuxbrew` to install the prebuilt packages without a compiler.
 Live import needs a readable and writable `/dev/fuse`, unprivileged user
 and mount namespaces, and `/usr/bin/{bwrap,unshare,umount}`. These host
 tools were present on the Dakota test system. Homebrew supplies the FFmpeg,
-libfuse and X11 development files. No OpenFX setup is required.
+libfuse and X11 runtime libraries. No OpenFX setup is required.
 
 The [download strategy](../resolve_download_strategy.rb) looks up the exact
 Linux Free release. On a cache miss it sends a generic registration to
@@ -29,15 +30,16 @@ brew tap agammemnon/tap
 brew trust --cask agammemnon/tap/davinci-resolve-linux
 brew trust --formula agammemnon/tap/libxcrypt-compat
 brew trust --formula agammemnon/tap/resolve-ffmpeg
+brew trust --formula agammemnon/tap/resolve-helpers
 brew install --cask agammemnon/tap/davinci-resolve-linux
 ```
 
 Skip the trust commands if your Homebrew version does not use tap trust.
 For an existing 21.2.2 installation, update the tap and use
 `brew reinstall --cask agammemnon/tap/davinci-resolve-linux` to refresh the helpers.
-The cask extracts the editor into the Caskroom, builds the MP4 and window
-helpers from this directory, and uses a private `libcrypt.so.1` compatibility
-library. Launch normally and complete Blackmagic's first-run setup. USB
+The cask extracts the editor into the Caskroom. It links the MP4 reader,
+Deliver adapter and window controls from `resolve-helpers` and uses a private
+`libcrypt.so.1` from `libxcrypt-compat`. Launch normally and complete Blackmagic's first-run setup. USB
 panels and DeckLink drivers require separate setup.
 
 ## Edit original MP4s
@@ -81,8 +83,7 @@ titles may behave differently.
 The [private FFmpeg build](../../Formula/resolve-ffmpeg.rb) includes NVDEC
 and NVENC. Homebrew downloads a prebuilt bottle on x86-64 Linux with the
 standard `/home/linuxbrew/.linuxbrew` prefix. The same bottle works with
-or without an NVIDIA driver. The cask still compiles its small C and C++
-helpers locally. The default FFmpeg on PATH stays untouched. No CUDA
+or without an NVIDIA driver. The default FFmpeg on PATH stays untouched. No CUDA
 toolkit, project change or new menu option is needed.
 
 The reader tries NVDEC for H.264 8-bit and HEVC 8/10-bit 4:2:0. It copies
@@ -154,14 +155,16 @@ Resolve with Deliver and window helpers. Run from a terminal to see errors.
 The `--stock` option bypasses all helpers. Close Resolve before switching modes.
 
 Update with `brew upgrade --cask agammemnon/tap/davinci-resolve-linux`.
-If a library upgrade changes its ABI, rebuild the helpers with
-`brew reinstall --cask agammemnon/tap/davinci-resolve-linux`.
+Update the native helpers with `brew upgrade agammemnon/tap/resolve-helpers`
+and restart Resolve. The launcher follows Homebrew's current helper links.
 Uninstall with `brew uninstall --cask agammemnon/tap/davinci-resolve-linux`.
 Projects and preferences remain in the user profile.
 
 ## Maintainer checks
 
-Run from the tap root. The shell test creates small synthetic files,
+Run from the tap root. Running the source test without arguments requires
+a C and C++20 toolchain and Linux headers. The installed launcher check
+and formula tests work without a compiler. The shell test creates small synthetic files,
 checks supported formats, pass-through and source checksums, and exercises
 the launcher, job filters, preset lifecycle and encoders. Supplying the installed executable tests
 its reader without starting the GUI. No Blackmagic download is needed for
@@ -173,6 +176,7 @@ bash test/resolve_linux.sh
 bash test/resolve_linux.sh "$(brew --prefix)/bin/davinci-resolve"
 brew test agammemnon/tap/libxcrypt-compat
 brew test agammemnon/tap/resolve-ffmpeg
+brew test agammemnon/tap/resolve-helpers
 ```
 
 On an NVIDIA test host, run
@@ -189,16 +193,19 @@ that Custom Export still works and a cancelled job leaves no finished MP4.
 After uninstall, check the desktop
 entry, icon and command are gone and the project library remains.
 
-## Maintaining the Linux bottle
+## Maintaining the Linux bottles
 
-Update `Formula/resolve-ffmpeg.rb` in a branch of this tap. Bump the
-formula revision for changes to the build without a new FFmpeg version.
-The existing scheduled bump PRs use the same release path. A Resolve-only
-cask update reuses the current bottle.
+Update the formulas in a branch of this tap. Use a new version or revision
+for each change to the native build. The required `test-bot` check publishes
+versioned GitHub releases with sources, then commits all bottle checksums
+together using the bump workflow's `PAT_TOKEN`. The follow-up run verifies
+public downloads and installation receipts for the three tap formulas
+and Homebrew's FFmpeg. No `pr-pull` label is needed. Bring changes from
+forks onto an in-repository branch for publishing.
 
-The required `test-bot` check publishes the tested bottle and matching
-sources to a versioned GitHub release. It uses the bump workflow's
-`PAT_TOKEN` to commit Homebrew's bottle block to the tested PR head.
-The follow-up run installs from the public release and checks the receipt
-before merge. No `pr-pull` label is needed. For a version update from a
-fork, bring the change onto a branch in this repository to publish.
+For native helper changes, push the source commit first. Pin its full SHA
+and archive checksum in `Formula/resolve-helpers.rb` and bump the helper
+version in a second commit. CI checks the pin against the native sources.
+The reader links FFmpeg statically, so a private FFmpeg update also triggers
+a helper revision and rebuild. Changes to the launcher, presets or the
+Resolve cask alone reuse the existing bottles.

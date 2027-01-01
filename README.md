@@ -74,18 +74,21 @@ H.264 or HEVC MP4s into the Media Pool, including files added after startup.
 On Deliver choose **MP4 - H.264 + AAC** or **MP4 - H.265 + AAC** and queue
 a single clip. The launcher handles FFmpeg and GNOME window controls.
 Compatible NVIDIA GPUs use NVDEC for imports and NVENC for final encoding.
-The same presets work with automatic CPU fallback.
+The same presets work with automatic CPU fallback. On standard x86-64 Linux
+Homebrew installations, the codecs, native helpers and compatibility library
+all install from bottles. No local compiler is needed.
 Allow temporary space for a full APV render alongside the final MP4.
 
 On an uncached download, the cask sends a [generic registration profile](lib/resolve_download_strategy.rb)
 to Blackmagic Design. Review the [requirements and limitations](lib/resolve-linux/README.md)
 before installing. On Homebrew versions with tap trust enabled, the first
-three commands grant trust just to the packages used here.
+four commands grant trust just to the packages used here.
 
 ```bash
 brew trust --cask agammemnon/tap/davinci-resolve-linux
 brew trust --formula agammemnon/tap/libxcrypt-compat
 brew trust --formula agammemnon/tap/resolve-ffmpeg
+brew trust --formula agammemnon/tap/resolve-helpers
 brew install --cask agammemnon/tap/davinci-resolve-linux
 ```
 

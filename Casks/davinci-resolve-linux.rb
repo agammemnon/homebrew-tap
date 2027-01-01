@@ -26,8 +26,8 @@ cask "davinci-resolve-linux" do
   depends_on arch: :x86_64
   depends_on formula: "agammemnon/tap/libxcrypt-compat"
   depends_on formula: "agammemnon/tap/resolve-ffmpeg"
-  depends_on formula: "ffmpeg"
   depends_on formula: "agammemnon/tap/resolve-helpers"
+  depends_on formula: "ffmpeg"
   depends_on formula: "mesa-glu"
   depends_on formula: "squashfs"
   depends_on :linux
@@ -38,7 +38,7 @@ cask "davinci-resolve-linux" do
   artifact "davinci-resolve-linux.png", target: "#{Dir.home}/.local/share/icons/davinci-resolve-linux.png"
 
   preflight_steps do
-    run "/bin/sh", args: ["-eu", "-c", <<~'SH'], chdir: "{{staged_path}}"
+    run "/bin/sh", args: ["-eu", "-c", <<~SH], chdir: "{{staged_path}}"
       prefix="{{HOMEBREW_PREFIX}}"
       src=$("$prefix/bin/brew" --repository agammemnon/tap)/lib/resolve-linux
       test -x /usr/bin/python3

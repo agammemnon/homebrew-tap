@@ -32,13 +32,18 @@ case "$1" in
     : "${VERSION:?missing package version}"
     # test-bot has already built, poured and tested this exact archive.
     metadata="resolve-ffmpeg--$VERSION.x86_64_linux.bottle.json"
-    file="resolve-ffmpeg-$VERSION.x86_64_linux.bottle.tar.gz"
     url="https://github.com/$GITHUB_REPOSITORY/releases/download/resolve-ffmpeg-$VERSION"
-    digest=$(jq -er --arg f "$formula" --arg url "$url" --arg file "$file" '
-      .[$f].bottle | select(.root_url == $url) | .tags.x86_64_linux |
-      select(.filename == $file) | .sha256' "$metadata")
+    # The JSON name stays the same on rebuilds, but the archive can have
+    # a .bottle.N suffix. Homebrew also uses a single dash in the public URL.
+    tag=$(jq -ce --arg f "$formula" --arg url "$url" '
+      .[$f].bottle | select(.root_url == $url) | .tags.x86_64_linux' "$metadata")
+    file=$(jq -er .filename <<<"$tag")
+    archive=$(jq -er .local_filename <<<"$tag")
+    digest=$(jq -er .sha256 <<<"$tag")
+    [[ $file =~ ^"resolve-ffmpeg-$VERSION.x86_64_linux.bottle"(\.[0-9]+)?\.tar\.gz$ ]]
+    [[ $archive == "${file/resolve-ffmpeg-/resolve-ffmpeg--}" ]]
     mkdir release
-    cp "${metadata%.json}.tar.gz" "release/$file"
+    cp "$archive" "release/$file"
     echo "$digest  release/$file" | sha256sum -c -
     brew bottle --merge --write --no-commit --no-all-checks "$metadata"
     cp "$tap/$path" release/resolve-ffmpeg.rb
